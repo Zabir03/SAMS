@@ -1,0 +1,41 @@
+# SAMS front controller rules.
+
+RewriteEngine On
+
+# Force HTTPS. Commented out for local development; UNCOMMENT ON THE SERVER.
+# RewriteCond %{HTTPS} !=on
+# RewriteCond %{HTTP:X-Forwarded-Proto} !https
+# RewriteRule ^(.*)$ https://%{HTTP_HOST}/$1 [R=301,L]
+
+# Block dotfiles (.env, .git) outright, in case the document root is ever
+# misconfigured to a parent directory.
+RewriteRule (^|/)\. - [F]
+
+# Everything that is not a real file or directory goes to the front controller.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [QSA,L]
+
+Options -Indexes
+
+<FilesMatch "\.(env|log|sql|md|json|lock|yml|neon|ini|sh)$">
+    Require all denied
+</FilesMatch>
+
+# PHP must never execute inside an uploads directory, even if one is created
+# under the document root by mistake.
+<IfModule mod_php.c>
+    php_flag engine on
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/css text/plain application/javascript application/json
+</IfModule>
+
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 1 year"
+    ExpiresByType application/javascript "access plus 1 year"
+    ExpiresByType image/png "access plus 1 year"
+    ExpiresByType image/svg+xml "access plus 1 year"
+</IfModule>

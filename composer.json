@@ -1,0 +1,23 @@
+{
+    "name": "sams/attendance",
+    "description": "Multi-tenant School Attendance Management System",
+    "type": "project",
+    "require": {
+        "php": ">=8.3",
+        "ext-pdo": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "ext-fileinfo": "*",
+        "ext-openssl": "*"
+    },
+    "autoload": {
+        "psr-4": { "App\\": "app/" },
+        "files": [ "app/Support/helpers.php" ]
+    },
+    "config": { "optimize-autoloader": true, "sort-packages": true },
+    "scripts": {
+        "migrate": "php database/migrate.php up",
+        "seed": "php database/seed.php --production",
+        "test": "php tests/run.php"
+    }
+}
