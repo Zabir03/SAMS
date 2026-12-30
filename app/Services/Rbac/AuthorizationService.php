@@ -250,15 +250,15 @@ final class AuthorizationService
      *
      * @return array{type:string,ids?:int[]}
      */
-    public function studentScope(): array
+    public function studentScope(string $permission = 'student.view'): array
     {
         // Whole-school access. Held by admins, and by anyone a school has
         // deliberately granted the unscoped permission to.
-        if ($this->tenant->can('student.view')) {
+        if ($this->tenant->can($permission)) {
             return ['type' => 'all'];
         }
 
-        if ($this->tenant->can('student.view.assigned')) {
+        if ($this->tenant->can($permission . '.assigned')) {
             $facultyId = $this->facultyIdForUser($this->tenant->userId());
 
             if ($facultyId === null) {
@@ -272,7 +272,7 @@ final class AuthorizationService
                 : ['type' => 'sections', 'ids' => $sections];
         }
 
-        if ($this->tenant->can('student.view.children')) {
+        if ($this->tenant->can($permission . '.children')) {
             $guardianId = $this->guardianIdForUser($this->tenant->userId());
 
             if ($guardianId === null) {
@@ -286,7 +286,7 @@ final class AuthorizationService
                 : ['type' => 'students', 'ids' => $children];
         }
 
-        if ($this->tenant->can('student.view.own')) {
+        if ($this->tenant->can($permission . '.own')) {
             $studentId = $this->studentIdForUser($this->tenant->userId());
 
             return $studentId === null
@@ -304,9 +304,9 @@ final class AuthorizationService
      * Two independent implementations of the same policy drift apart, and the
      * one that drifts is usually the single-record check nobody reads.
      */
-    public function canViewStudent(int $studentId): bool
+    public function canViewStudent(int $studentId, string $permission = 'student.view'): bool
     {
-        $scope = $this->studentScope();
+        $scope = $this->studentScope($permission);
 
         return match ($scope['type']) {
             'all'      => true,

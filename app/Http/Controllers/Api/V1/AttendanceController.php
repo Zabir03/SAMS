@@ -130,7 +130,7 @@ final class AttendanceController
         $stmt->execute([':tenant_id' => $this->tenant->id(), ':uid' => $uid]);
         $studentId = $stmt->fetchColumn();
 
-        if ($studentId === false || !$this->authorization->canViewStudent((int) $studentId)) {
+        if ($studentId === false || !$this->authorization->canViewStudent((int) $studentId, 'attendance.view')) {
             throw new NotFoundException('Resource not found.');
         }
 

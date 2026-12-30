@@ -95,13 +95,17 @@ final class AuthService
             );
         }
 
+        if ((bool) $user['two_factor_enabled']) {
+            // No MFA challenge is implemented yet. Never issue an
+            // unchallenged session for an account that requires one.
+            throw new AuthenticationException('Additional authentication is required. Contact support.');
+        }
+
         // 5. Tenant status. A suspended school may still sign in — read-only —
         //    so an administrator can see the invoice and pay it. Locking them
         //    out entirely would make renewal impossible.
         if ($user['tenant_id'] !== null) {
-            $tenantStatus = (string) $user['tenant_status'];
-
-            if (in_array($tenantStatus, ['archived', 'registered', 'rejected'], true)) {
+            if (!TenantAccessPolicy::maySignIn($user)) {
                 $this->users->recordHistory((int) $user['id'], $user['tenant_id'], $identifier,
                     'tenant_suspended', $request->ip, $request->userAgent, $request->requestId);
 
@@ -152,33 +156,31 @@ final class AuthService
      */
     public function refresh(string $refreshToken, Request $request): array
     {
-        $existing = $this->tokens->rotateRefreshToken($refreshToken);
-        $user     = $this->users->findByIdForAuth($existing['user_id']);
+        return $this->tokens->rotateRefreshToken($refreshToken, function (array $existing) use ($request): ?array {
+            $user = $this->users->findByIdForAuth($existing['user_id']);
 
-        if ($user === null || $user['status'] !== 'active') {
-            $this->tokens->revokeFamily($existing['family_id'], 'user_inactive');
+            if ($user === null || $user['status'] !== 'active'
+                || (bool) $user['two_factor_enabled'] || !TenantAccessPolicy::maySignIn($user)) {
+                $this->tokens->revokeFamily($existing['family_id'], 'account_unavailable');
 
-            throw new AuthenticationException('This session is no longer valid. Please sign in again.');
-        }
+                return null;
+            }
 
-        $access = $this->tokens->issueAccessToken($user, (string) $user['role_slug']);
+            $access = $this->tokens->issueAccessToken($user, (string) $user['role_slug']);
+            $newRefresh = $this->tokens->issueRefreshToken($user, $existing['family_id'], [
+                'ip'         => $request->ip,
+                'user_agent' => $request->userAgent,
+                'label'      => $this->deviceLabel($request->userAgent),
+            ]);
+            $this->tokens->markRotated($existing['id'], $newRefresh['id']);
 
-        // The new token keeps the SAME family id, so the rotation chain — and
-        // therefore reuse detection — remains intact across the whole session.
-        $newRefresh = $this->tokens->issueRefreshToken($user, $existing['family_id'], [
-            'ip'         => $request->ip,
-            'user_agent' => $request->userAgent,
-            'label'      => $this->deviceLabel($request->userAgent),
-        ]);
-
-        $this->tokens->markRotated($existing['id'], $newRefresh['id']);
-
-        return [
-            'user'        => $this->publicUser($user),
-            'access'      => $access,
-            'refresh'     => $newRefresh,
-            'permissions' => $this->users->effectivePermissions((int) $user['id'], (int) $user['role_id']),
-        ];
+            return [
+                'user'        => $this->publicUser($user),
+                'access'      => $access,
+                'refresh'     => $newRefresh,
+                'permissions' => $this->users->effectivePermissions((int) $user['id'], (int) $user['role_id']),
+            ];
+        });
     }
 
     public function logout(string $refreshToken): void
@@ -210,9 +212,7 @@ final class AuthService
             throw new AuthenticationException('Account not found.');
         }
 
-        $full = $this->users->findForLogin((string) $user['email']);
-
-        if ($full === null || !$this->passwords->verify($current, (string) $full['password_hash'])) {
+        if (!$this->passwords->verify($current, (string) $user['password_hash'])) {
             $this->logger->warning('Password change refused — current password incorrect',
                 $context->toLogContext());
 
@@ -223,7 +223,7 @@ final class AuthService
             $user['first_name'], $user['last_name'], $user['email'], $user['tenant_name'] ?? '',
         ]);
 
-        if ($this->passwords->verify($new, (string) $full['password_hash'])) {
+        if ($this->passwords->verify($new, (string) $user['password_hash'])) {
             throw new AuthenticationException('The new password must be different from the current one.');
         }
 

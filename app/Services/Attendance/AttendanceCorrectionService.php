@@ -189,7 +189,7 @@ final class AttendanceCorrectionService
     {
         $record = $this->findRecord($recordUid);
 
-        if ($record === null) {
+        if ($record === null || !$this->authorization->canViewStudent((int) $record['student_id'], 'attendance.view')) {
             throw new NotFoundException('Resource not found.');
         }
 
