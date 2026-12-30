@@ -17,10 +17,9 @@ use App\Support\ApiResponse;
  * Authentication endpoints.
  *
  * ON REFRESH TOKEN DELIVERY: the refresh token is set as an HttpOnly, Secure,
- * SameSite=Strict cookie AND returned in the body. The cookie is the secure
- * path — JavaScript cannot read it, so an XSS bug cannot steal a long-lived
- * session. The body copy exists for mobile and API clients, which have no
- * cookie jar. Web clients should use the cookie and ignore the body value.
+ * SameSite=Strict cookie for browsers. Native clients can request body
+ * delivery at login with X-SAMS-Token-Delivery: body and send the token
+ * in the refresh request body.
  *
  * The ACCESS token is only ever returned in the body, to be held in memory.
  * Never localStorage: an XSS bug would otherwise become account takeover.
@@ -41,13 +40,16 @@ final class AuthController
 
         $result = $this->auth->login($data['identifier'], $data['password'], $request);
 
-        return $this->tokenResponse($result, 'Signed in successfully.');
+        $bodyDelivery = $request->header('x-sams-token-delivery') === 'body';
+
+        return $this->tokenResponse($result, 'Signed in successfully.', $bodyDelivery);
     }
 
     public function refresh(Request $request): Response
     {
         // Cookie first (web), body second (mobile and API clients).
-        $token = $_COOKIE['sams_refresh'] ?? $request->input('refresh_token');
+        $cookieToken = $_COOKIE['sams_refresh'] ?? null;
+        $token = $cookieToken ?? ($request->body['refresh_token'] ?? null);
 
         if (!is_string($token) || $token === '') {
             throw new AuthenticationException('No refresh token was provided.');
@@ -55,12 +57,12 @@ final class AuthController
 
         $result = $this->auth->refresh($token, $request);
 
-        return $this->tokenResponse($result, 'Session refreshed.');
+        return $this->tokenResponse($result, 'Session refreshed.', $cookieToken === null);
     }
 
     public function logout(Request $request): Response
     {
-        $token = $_COOKIE['sams_refresh'] ?? $request->input('refresh_token');
+        $token = $_COOKIE['sams_refresh'] ?? ($request->body['refresh_token'] ?? null);
 
         if (is_string($token) && $token !== '') {
             $this->auth->logout($token);
@@ -127,18 +129,25 @@ final class AuthController
         ], 'Profile loaded.');
     }
 
-    private function tokenResponse(array $result, string $message): Response
+    private function tokenResponse(array $result, string $message, bool $bodyDelivery = false): Response
     {
-        $this->setRefreshCookie($result['refresh']['token'], $result['refresh']['expires_in']);
+        if (!$bodyDelivery) {
+            $this->setRefreshCookie($result['refresh']['token'], $result['refresh']['expires_in']);
+        }
 
-        return ApiResponse::success([
+        $data = [
             'user'          => $result['user'],
             'permissions'   => $result['permissions'],
             'access_token'  => $result['access']['token'],
             'token_type'    => 'Bearer',
             'expires_in'    => $result['access']['expires_in'],
-            'refresh_token' => $result['refresh']['token'],
-        ], $message);
+        ];
+
+        if ($bodyDelivery) {
+            $data['refresh_token'] = $result['refresh']['token'];
+        }
+
+        return ApiResponse::success($data, $message);
     }
 
     private function setRefreshCookie(string $token, int $ttl): void

@@ -88,7 +88,7 @@ final class AuthUserRepository
     {
         $stmt = $this->db->read()->prepare(
             'SELECT u.id, u.uid, u.tenant_id, u.role_id, u.email, u.first_name, u.last_name,
-                    u.status, u.must_change_password, u.token_version,
+                    u.status, u.must_change_password, u.token_version, u.two_factor_enabled,
                     r.slug AS role_slug, r.level AS role_level,
                     t.status AS tenant_status, t.uid AS tenant_uid, t.name AS tenant_name
                FROM users u
@@ -108,7 +108,7 @@ final class AuthUserRepository
     {
         $stmt = $this->db->read()->prepare(
             'SELECT u.id, u.uid, u.tenant_id, u.role_id, u.email, u.first_name, u.last_name,
-                    u.status, u.must_change_password, u.token_version,
+                    u.status, u.must_change_password, u.token_version, u.two_factor_enabled, u.password_hash,
                     r.slug AS role_slug, r.level AS role_level,
                     t.status AS tenant_status, t.uid AS tenant_uid, t.name AS tenant_name
                FROM users u

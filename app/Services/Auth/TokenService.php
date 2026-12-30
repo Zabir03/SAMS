@@ -207,48 +207,60 @@ final class TokenService
      * stolen token therefore buys an attacker one refresh at most, and it makes
      * the theft visible in the audit log instead of silent.
      *
-     * @return array{user_id:int,family_id:string}
+     * The exchange callback issues and links the replacement while the
+     * original token remains locked.
      */
-    public function rotateRefreshToken(string $rawToken): array
+    public function rotateRefreshToken(string $rawToken, callable $exchange): array
     {
-        $hash = hash('sha256', $rawToken);
-
-        $stmt = $this->db->read()->prepare(
-            'SELECT id, user_id, tenant_id, family_id, expires_at, revoked_at
-               FROM refresh_tokens WHERE token_hash = :hash LIMIT 1'
-        );
-        $stmt->execute([':hash' => $hash]);
-        $row = $stmt->fetch();
-
-        if ($row === false) {
-            throw new AuthenticationException('Invalid refresh token.');
-        }
-
-        // ── REUSE DETECTED ──────────────────────────────────────────────
-        if ($row['revoked_at'] !== null) {
-            $this->revokeFamily((string) $row['family_id'], 'reuse_detected');
-
-            $this->logger->critical('Refresh token reuse detected — token family revoked', [
-                'user_id'   => $row['user_id'],
-                'tenant_id' => $row['tenant_id'],
-                'family_id' => $row['family_id'],
-            ]);
-
-            throw new AuthenticationException(
-                'This session has been ended for security reasons. Please sign in again.'
+        // Commit reuse revocation before reporting the failure. The row lock
+        // remains held through replacement issuance and markRotated().
+        $result = $this->db->transaction(function (\PDO $pdo) use ($rawToken, $exchange): ?array {
+            $hash = hash('sha256', $rawToken);
+            $stmt = $pdo->prepare(
+                'SELECT id, user_id, tenant_id, family_id, expires_at, revoked_at, revoked_reason
+                   FROM refresh_tokens WHERE token_hash = :hash LIMIT 1 FOR UPDATE'
             );
+            $stmt->execute([':hash' => $hash]);
+            $row = $stmt->fetch();
+
+            if ($row === false) {
+                throw new AuthenticationException('Invalid refresh token.');
+            }
+
+            if ($row['revoked_at'] !== null) {
+                if ($row['revoked_reason'] !== 'rotated') {
+                    return null;
+                }
+                $this->revokeFamily((string) $row['family_id'], 'reuse_detected');
+                $pdo->prepare("UPDATE refresh_tokens SET revoked_reason = 'reuse_detected' WHERE id = :id")
+                    ->execute([':id' => $row['id']]);
+                // Invalidate access tokens already issued to this user.
+                $pdo->prepare('UPDATE users SET token_version = token_version + 1 WHERE id = :id')
+                    ->execute([':id' => $row['user_id']]);
+                $this->logger->critical('Refresh token reuse detected', [
+                    'user_id' => $row['user_id'], 'family_id' => $row['family_id'],
+                ]);
+
+                return null;
+            }
+
+            if (strtotime((string) $row['expires_at']) <= time()) {
+                throw new AuthenticationException('Refresh token has expired.');
+            }
+
+            return $exchange([
+                'id' => (int) $row['id'],
+                'user_id' => (int) $row['user_id'],
+                'tenant_id' => $row['tenant_id'] === null ? null : (int) $row['tenant_id'],
+                'family_id' => (string) $row['family_id'],
+            ]);
+        });
+
+        if ($result === null) {
+            throw new AuthenticationException('This session has ended. Please sign in again.');
         }
 
-        if (strtotime((string) $row['expires_at']) < time()) {
-            throw new AuthenticationException('Refresh token has expired.');
-        }
-
-        return [
-            'id'        => (int) $row['id'],
-            'user_id'   => (int) $row['user_id'],
-            'tenant_id' => $row['tenant_id'] === null ? null : (int) $row['tenant_id'],
-            'family_id' => (string) $row['family_id'],
-        ];
+        return $result;
     }
 
     /** Mark a token as rotated and link it to its replacement. */

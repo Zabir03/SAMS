@@ -172,6 +172,7 @@ final class MonthlyRegisterReport
     public function estimateRows(string $sectionUid): int
     {
         $section = $this->resolveSection($sectionUid);
+        $this->assertMayView((int) $section['id']);
 
         $stmt = $this->db->read()->prepare(
             "SELECT COUNT(*) FROM students
@@ -287,8 +288,12 @@ final class MonthlyRegisterReport
      */
     private function assertMayView(int $sectionId): void
     {
-        if ($this->tenant->can('report.view') || $this->tenant->can('attendance.view')) {
+        if ($this->tenant->can('report.view')) {
             return;
+        }
+
+        if (!$this->tenant->can('report.view.assigned')) {
+            throw new AuthorizationException('You cannot view this register.');
         }
 
         $facultyId = $this->authorization->facultyIdForUser($this->tenant->userId());

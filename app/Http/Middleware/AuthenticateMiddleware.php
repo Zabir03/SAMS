@@ -10,6 +10,7 @@ use App\Core\Response;
 use App\Exceptions\AuthenticationException;
 use App\Repositories\AuthUserRepository;
 use App\Services\Auth\TokenService;
+use App\Services\Auth\TenantAccessPolicy;
 use App\Support\ApiResponse;
 
 /**
@@ -62,6 +63,14 @@ final class AuthenticateMiddleware implements MiddlewareInterface
 
         if ($user === null || $user['status'] !== 'active') {
             return ApiResponse::error('Your session is no longer valid. Please sign in again.', 401);
+        }
+
+        if ((bool) $user['two_factor_enabled']) {
+            return ApiResponse::error('Additional authentication is required. Contact support.', 401);
+        }
+
+        if (!TenantAccessPolicy::mayUseRoute($user, $request->method, $request->path)) {
+            return ApiResponse::error('This school account cannot perform this action.', 402);
         }
 
         // token_version: bumped on password change, role change and logout-all.

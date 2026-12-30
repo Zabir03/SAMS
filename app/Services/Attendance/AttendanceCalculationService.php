@@ -114,6 +114,25 @@ final class AttendanceCalculationService
         [$where, $bindings] = $this->range($from, $to);
 
         $sectionClause = '';
+        if (!$this->tenant->can('report.view')) {
+            $facultyId = $this->authorization->facultyIdForUser($this->tenant->userId());
+            $sections = $facultyId === null ? [] : $this->authorization->facultySectionIds($facultyId);
+            if ($sectionId !== null) {
+                $sections = array_values(array_intersect($sections, [$sectionId]));
+            }
+            if ($sections === []) {
+                return [];
+            }
+
+            $names = [];
+            foreach ($sections as $i => $id) {
+                $name = ':allowed_section_' . $i;
+                $names[] = $name;
+                $bindings[$name] = $id;
+            }
+            $sectionClause = ' AND s.section_id IN (' . implode(', ', $names) . ')';
+            $sectionId = null;
+        }
         if ($sectionId !== null) {
             $sectionClause          = ' AND s.section_id = :section_id';
             $bindings[':section_id'] = $sectionId;

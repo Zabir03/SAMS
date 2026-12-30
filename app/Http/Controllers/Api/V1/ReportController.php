@@ -47,6 +47,10 @@ final class ReportController
 
         $format = $data['format'] ?? 'json';
 
+        if ($format !== 'json' && !$this->tenant->can('report.export')) {
+            throw new \App\Exceptions\AuthorizationException('You cannot export reports.');
+        }
+
         $threshold = (int) Env::get('REPORT_SYNC_ROW_LIMIT', 5000);
         $estimate  = $this->register->estimateRows($data['section_uid']);
 
@@ -164,12 +168,15 @@ final class ReportController
             'SELECT uid, report_type, format, status, progress, row_count,
                     error_message, created_at, finished_at, expires_at
                FROM report_jobs
-              WHERE tenant_id = :tenant_id AND uid = :uid LIMIT 1'
+              WHERE tenant_id = :tenant_id AND uid = :uid
+                AND (requested_by = :user_id OR :school_wide = 1) LIMIT 1'
         );
 
         $stmt->execute([
             ':tenant_id' => $this->tenant->id(),
             ':uid'       => (string) $request->route('uid'),
+            ':user_id'   => $this->tenant->userId(),
+            ':school_wide' => (int) $this->tenant->can('report.view'),
         ]);
 
         $job = $stmt->fetch();
@@ -193,6 +200,9 @@ final class ReportController
      */
     public function download(Request $request): Response
     {
+        if (!$this->tenant->can('report.export')) {
+            throw new \App\Exceptions\AuthorizationException('You cannot export reports.');
+        }
         $stmt = $this->db->read()->prepare(
             'SELECT j.status, j.requested_by, f.storage_path, f.original_name,
                     f.mime_type, f.file_size, f.id AS file_id

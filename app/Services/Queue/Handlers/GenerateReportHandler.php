@@ -184,8 +184,9 @@ final class GenerateReportHandler implements JobHandlerInterface
     private function rebuildContext(array $job): TenantContext
     {
         $stmt = $this->db->read()->prepare(
-            'SELECT u.id, u.uid, u.tenant_id, u.role_id, r.slug AS role_slug, r.level AS role_level,
-                    t.uid AS tenant_uid, t.name AS tenant_name
+            'SELECT u.id, u.uid, u.tenant_id, u.role_id, u.status, u.two_factor_enabled,
+                    r.slug AS role_slug, r.level AS role_level,
+                    t.uid AS tenant_uid, t.name AS tenant_name, t.status AS tenant_status
                FROM users u
                JOIN roles r ON r.id = u.role_id
                JOIN tenants t ON t.id = u.tenant_id
@@ -200,7 +201,10 @@ final class GenerateReportHandler implements JobHandlerInterface
 
         $user = $stmt->fetch();
 
-        if ($user === false) {
+        if ($user === false || $user['status'] !== 'active' || (bool) $user['two_factor_enabled']
+            || !\App\Services\Auth\TenantAccessPolicy::mayUseRoute(
+                $user, 'GET', '/api/v1/reports/monthly-register'
+            )) {
             throw new \RuntimeException(
                 'The user who requested this report no longer exists or has been deactivated.'
             );
@@ -208,6 +212,10 @@ final class GenerateReportHandler implements JobHandlerInterface
 
         $permissions = (new \App\Repositories\AuthUserRepository($this->db))
             ->effectivePermissions((int) $user['id'], (int) $user['role_id']);
+
+        if (!in_array('report.export', $permissions, true)) {
+            throw new \RuntimeException('The requester no longer has export permission.');
+        }
 
         $yearStmt = $this->db->read()->prepare(
             'SELECT id FROM academic_years
